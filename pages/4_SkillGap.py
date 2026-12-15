@@ -105,6 +105,9 @@ with col_sel:
 with col_car:
     careers_df  = db.get_all_careers()
     career_names = careers_df["career_name"].tolist()
+    if not career_names:
+        st.warning("⚠️ No careers found in database.")
+        st.stop()
     target_career = st.selectbox("🎯 Target Career", career_names)
 
 # =============================================================================
@@ -134,7 +137,7 @@ col4.metric("Total Required",  gap["total_required"])
 
 st.markdown("<br>", unsafe_allow_html=True)
 st.markdown(f"**Readiness: {match_pct}%**")
-st.progress(match_pct / 100)
+st.progress(min(max(match_pct / 100.0, 0.0), 1.0))
 
 if match_pct == 100:
     st.success("🎉 You're fully qualified for this career! Start applying now.")
@@ -155,10 +158,10 @@ career_skill_map = db.get_all_career_skill_map()
 required_skills  = career_skill_map.get(target_career, [])
 
 if required_skills:
-    student_set  = set(student_skills)
-    values       = [1 if skill in student_set else 0 for skill in required_skills]
-    categories   = required_skills + [required_skills[0]]
-    values_plot  = values + [values[0]]
+    student_lower = {s.lower() for s in student_skills}
+    values        = [1 if skill.lower() in student_lower else 0 for skill in required_skills]
+    categories    = required_skills + [required_skills[0]]
+    values_plot   = values + [values[0]]
 
     fig_radar = go.Figure()
     fig_radar.add_trace(go.Scatterpolar(

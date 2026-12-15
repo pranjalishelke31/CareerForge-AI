@@ -189,6 +189,9 @@ st.markdown("### 🗺️ Generate Your Learning Roadmap")
 
 default_career_idx = 0
 career_list  = db.get_all_careers()["career_name"].tolist()
+if not career_list:
+    st.warning("⚠️ No careers found in database.")
+    st.stop()
 top_career   = ml_recs.iloc[0]["career_name"] if not ml_recs.empty else career_list[0]
 if top_career in career_list:
     default_career_idx = career_list.index(top_career)

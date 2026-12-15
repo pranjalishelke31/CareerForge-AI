@@ -14,6 +14,7 @@
 #   categories first. All students can also see General/Cross-Branch skills.
 # =============================================================================
 
+import html
 import streamlit as st
 import database as db
 import auth
@@ -107,12 +108,20 @@ student_options = {
     for _, row in students_df.iterrows()
 }
 
+default_idx = 0
+if "current_student_id" in st.session_state:
+    for i, sid in enumerate(student_options.values()):
+        if sid == st.session_state["current_student_id"]:
+            default_idx = i
+            break
+
 col_select, col_info = st.columns([2, 1])
 
 with col_select:
     selected_label = st.selectbox(
         "👤 Select Your Student Profile",
         list(student_options.keys()),
+        index=default_idx,
         help="Choose your student profile to manage skills"
     )
     selected_id = student_options[selected_label]
@@ -126,8 +135,8 @@ with col_info:
     if student_data:
         st.markdown(f"""
         <div class="info-box">
-            <strong style='color:#f1f5f9;'>{student_data['name']}</strong><br>
-            <span style='color:rgba(255,255,255,0.5);'>🎓 {student_data['branch']}</span><br>
+            <strong style='color:#f1f5f9;'>{html.escape(str(student_data['name']))}</strong><br>
+            <span style='color:rgba(255,255,255,0.5);'>🎓 {html.escape(str(student_data['branch']))}</span><br>
             <span style='color:rgba(255,255,255,0.5);'>📊 CGPA: {student_data['cgpa']}</span>
         </div>
         """, unsafe_allow_html=True)
@@ -294,7 +303,7 @@ if current_skills:
     col_metrics[0].metric("Skills Added", len(current_skills))
 
     badges_html = " ".join(
-        [f'<span class="skill-badge">✅ {skill}</span>' for skill in current_skills]
+        [f'<span class="skill-badge">✅ {html.escape(skill)}</span>' for skill in current_skills]
     )
     st.markdown(f'<div class="skill-grid">{badges_html}</div>', unsafe_allow_html=True)
 else:
@@ -310,18 +319,23 @@ missing_recommended = [s for s in recommended if s not in current_skills]
 
 if missing_recommended:
     rec_badges = " ".join([
-        f'<span class="skill-badge" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.3);color:#6ee7b7;">⭐ {s}</span>'
+        f'<span class="skill-badge" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.3);color:#6ee7b7;">⭐ {html.escape(s)}</span>'
         for s in missing_recommended
     ])
     st.markdown(f"""
     <div class="recommended-box">
-        <div class="recommended-title">⭐ Recommended for {branch}</div>
+        <div class="recommended-title">⭐ Recommended for {html.escape(branch)}</div>
         <div style="color:rgba(255,255,255,0.5);font-size:0.82rem;margin-bottom:0.6rem;">
             Top skills students in your branch should have:
         </div>
         {rec_badges}
     </div>
     """, unsafe_allow_html=True)
+    if st.button("⚡ Add All Recommended Skills", key="add_all_recommended"):
+        added_rec = sum(1 for s in missing_recommended if db.add_student_skill(selected_id, s))
+        if added_rec > 0:
+            st.success(f"✅ Added {added_rec} recommended skill(s)!")
+            st.rerun()
 
 # =============================================================================
 # ADD SKILLS SECTION
@@ -348,17 +362,30 @@ with tab_catalog:
         branch_categories = get_branch_categories(branch)
 
         selected_skills = []
+        shown_in_branch_cats = set()
         for category, skills_in_cat in branch_categories.items():
             available_in_cat = [s for s in skills_in_cat if s in available_skills]
             if available_in_cat:
+                shown_in_branch_cats.update(available_in_cat)
                 st.markdown(f'<div class="cat-header">{category}</div>', unsafe_allow_html=True)
                 chosen = st.multiselect(
                     label=category,
                     options=available_in_cat,
                     label_visibility="collapsed",
-                    key=f"cat_{category}"
+                    key=f"cat_{selected_id}_{category}"
                 )
                 selected_skills.extend(chosen)
+
+        other_available = [s for s in available_skills if s not in shown_in_branch_cats]
+        if other_available:
+            with st.expander(f"🔧 Other / Cross-Branch Catalog Skills ({len(other_available)})"):
+                chosen_other = st.multiselect(
+                    label="Other Catalog Skills",
+                    options=other_available,
+                    label_visibility="collapsed",
+                    key=f"cat_{selected_id}_other"
+                )
+                selected_skills.extend(chosen_other)
 
         st.markdown("<br>", unsafe_allow_html=True)
         if st.button("➕ Add Selected Skills", use_container_width=True, key="add_catalog"):
@@ -388,15 +415,17 @@ with tab_custom:
         add_custom_btn = st.form_submit_button("➕ Add Custom Skill", use_container_width=True)
 
         if add_custom_btn:
-            if not custom_skill.strip():
+            raw_skill = custom_skill.strip()
+            if not raw_skill:
                 st.error("❌ Please enter a skill name.")
             else:
-                added = db.add_student_skill(selected_id, custom_skill.strip().title())
+                formatted_skill = raw_skill.title() if raw_skill.islower() else raw_skill
+                added = db.add_student_skill(selected_id, formatted_skill)
                 if added:
-                    st.success(f"✅ '{custom_skill.strip().title()}' added to your profile!")
+                    st.success(f"✅ '{formatted_skill}' added to your profile!")
                     st.rerun()
                 else:
-                    st.warning(f"⚠️ You already have '{custom_skill.strip().title()}' in your profile.")
+                    st.warning(f"⚠️ You already have '{formatted_skill}' in your profile.")
 
 # =============================================================================
 # REMOVE SKILLS SECTION

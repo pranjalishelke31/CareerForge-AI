@@ -18,6 +18,7 @@
 #   Font        : Outfit (Google Fonts)
 # =============================================================================
 
+import html
 import streamlit as st
 
 
@@ -46,10 +47,13 @@ html, body, .stApp {
 ::-webkit-scrollbar-track { background: #0a0a1a; }
 ::-webkit-scrollbar-thumb { background: #3f3f70; border-radius: 3px; }
 
-/* ── Remove Streamlit branding ── */
+/* ── Remove Streamlit branding while preserving sidebar toggle ── */
 #MainMenu { visibility: hidden; }
 footer    { visibility: hidden; }
-header    { visibility: hidden; }
+[data-testid="stDecoration"] { display: none; }
+[data-testid="stHeader"] {
+    background: transparent !important;
+}
 
 /* ── Block container padding ── */
 .block-container {
@@ -141,15 +145,15 @@ p, li, label, .stMarkdown, [data-testid="stMetricValue"], [data-testid="stMetric
     font-size: 0.9rem !important;
 }
 
-/* ── All text/number/textarea inputs — white bg, dark text, always visible ── */
+/* ── All text/number/textarea inputs — cohesive dark-glass, high contrast ── */
 .stTextInput > div > div > input,
 .stNumberInput > div > div > input,
 .stTextArea > div > div > textarea {
-    background: #FFFFFF !important;
-    border: 1.5px solid rgba(124,58,237,0.25) !important;
+    background: rgba(19, 21, 46, 0.92) !important;
+    border: 1.5px solid rgba(124,58,237,0.3) !important;
     border-radius: 12px !important;
-    color: #111827 !important;
-    caret-color: #111827 !important;
+    color: #f1f5f9 !important;
+    caret-color: #a78bfa !important;
     padding: 0.6rem 0.9rem !important;
     font-family: 'Outfit', sans-serif !important;
     font-size: 0.95rem !important;
@@ -159,21 +163,21 @@ p, li, label, .stMarkdown, [data-testid="stMetricValue"], [data-testid="stMetric
 .stNumberInput > div > div > input:focus,
 .stTextArea > div > div > textarea:focus {
     border-color: #7c3aed !important;
-    box-shadow: 0 0 0 3px rgba(124,58,237,0.2) !important;
+    box-shadow: 0 0 0 3px rgba(124,58,237,0.22) !important;
     outline: none !important;
-    background: #FFFFFF !important;
-    color: #111827 !important;
+    background: rgba(24, 27, 58, 0.98) !important;
+    color: #f1f5f9 !important;
 }
 .stTextInput > div > div > input::placeholder,
 .stTextArea > div > div > textarea::placeholder {
-    color: #9ca3af !important;
+    color: rgba(241,245,249,0.4) !important;
     opacity: 1 !important;
 }
 
 /* Selectbox */
 .stSelectbox > div > div {
-    background: rgba(255,255,255,0.05) !important;
-    border: 1.5px solid rgba(255,255,255,0.1) !important;
+    background: rgba(19, 21, 46, 0.92) !important;
+    border: 1.5px solid rgba(124,58,237,0.3) !important;
     border-radius: 12px !important;
     color: #f1f5f9 !important;
 }
@@ -183,8 +187,8 @@ p, li, label, .stMarkdown, [data-testid="stMetricValue"], [data-testid="stMetric
 
 /* Multiselect */
 .stMultiSelect > div > div {
-    background: rgba(255,255,255,0.05) !important;
-    border: 1.5px solid rgba(255,255,255,0.1) !important;
+    background: rgba(19, 21, 46, 0.92) !important;
+    border: 1.5px solid rgba(124,58,237,0.3) !important;
     border-radius: 12px !important;
 }
 [data-baseweb="tag"] {
@@ -298,31 +302,34 @@ p, li, label, .stMarkdown, [data-testid="stMetricValue"], [data-testid="stMetric
     border-color: rgba(124,58,237,0.2) !important;
 }
 
-/* ── Chat input — white bg, dark text, fully visible ── */
+/* ── Chat input & bottom container — cohesive dark glass ── */
+[data-testid="stBottom"],
+[data-testid="stBottom"] > div {
+    background: #0a0a1a !important;
+}
 [data-testid="stChatInput"] {
-    background: rgba(255,255,255,0.02) !important;
-    padding: 0.5rem !important;
+    background: rgba(19, 21, 46, 0.92) !important;
+    border: 1.5px solid rgba(124,58,237,0.35) !important;
+    padding: 0.35rem 0.5rem !important;
     border-radius: 16px !important;
 }
 [data-testid="stChatInput"] textarea {
-    background: #FFFFFF !important;
-    border: 1.5px solid rgba(124,58,237,0.3) !important;
-    border-radius: 14px !important;
-    color: #111827 !important;
-    caret-color: #111827 !important;
+    background: transparent !important;
+    border: none !important;
+    color: #f1f5f9 !important;
+    caret-color: #a78bfa !important;
     font-family: 'Outfit', sans-serif !important;
     font-size: 0.95rem !important;
-    font-weight: 500 !important;
+    font-weight: 400 !important;
 }
 [data-testid="stChatInput"] textarea::placeholder {
-    color: #6b7280 !important;
+    color: rgba(241,245,249,0.45) !important;
     opacity: 1 !important;
 }
 [data-testid="stChatInput"] textarea:focus {
-    border-color: #7c3aed !important;
-    box-shadow: 0 0 0 3px rgba(124,58,237,0.2) !important;
-    background: #FFFFFF !important;
-    color: #111827 !important;
+    outline: none !important;
+    box-shadow: none !important;
+    color: #f1f5f9 !important;
 }
 
 /* ══════════════════════════════════════════
@@ -444,6 +451,20 @@ hr { border-color: rgba(255,255,255,0.08) !important; }
     background: rgba(124,58,237,0.12);
     border-color: #7c3aed;
 }
+
+/* ── Responsive mobile adjustments ── */
+@media (max-width: 768px) {
+    .block-container {
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }
+    .page-header {
+        padding: 1.35rem 1.25rem !important;
+    }
+    .page-header h1 {
+        font-size: 1.55rem !important;
+    }
+}
 </style>
 """
 
@@ -472,7 +493,18 @@ html, body, .stApp { font-family: 'Outfit', sans-serif; }
 /* Remove Streamlit chrome */
 #MainMenu { visibility: hidden; }
 footer    { visibility: hidden; }
-header    { visibility: hidden; }
+[data-testid="stDecoration"] { display: none; }
+[data-testid="stHeader"] { background: transparent !important; }
+
+@media (max-width: 900px) {
+    .brand-panel {
+        min-height: auto !important;
+        padding: 2rem 1rem 1rem !important;
+    }
+    .brand-headline {
+        font-size: 2.2rem !important;
+    }
+}
 
 /* ── Auth buttons ── */
 .stButton > button {
@@ -573,17 +605,21 @@ def render_sidebar():
         """, unsafe_allow_html=True)
 
         # User profile card
-        initials = user["username"][0].upper() if user.get("username") else "U"
+        raw_name = user.get("username") or "User"
+        raw_email = user.get("email") or ""
+        initials = html.escape(raw_name[0].upper())
+        safe_name = html.escape(raw_name)
+        safe_email = html.escape(raw_email)
         st.markdown(f"""
         <div style='background:rgba(124,58,237,0.08);border:1px solid rgba(124,58,237,0.2);
                     border-radius:14px;padding:0.9rem 1rem;margin-bottom:1.2rem;'>
             <div style='display:flex;align-items:center;gap:10px;'>
-                <div style='width:38px;height:38px;background:linear-gradient(135deg,#7c3aed,#4f46e5);
+                <div style='width:38px;height:38px;min-width:38px;background:linear-gradient(135deg,#7c3aed,#4f46e5);
                             border-radius:10px;display:flex;align-items:center;justify-content:center;
                             font-size:1rem;font-weight:800;color:white;'>{initials}</div>
-                <div>
-                    <div style='font-size:0.9rem;font-weight:600;color:#f1f5f9;'>{user['username']}</div>
-                    <div style='font-size:0.75rem;color:rgba(255,255,255,0.4);'>{user['email']}</div>
+                <div style='overflow:hidden;'>
+                    <div style='font-size:0.9rem;font-weight:600;color:#f1f5f9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{safe_name}</div>
+                    <div style='font-size:0.75rem;color:rgba(255,255,255,0.4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{safe_email}</div>
                 </div>
             </div>
         </div>
@@ -609,9 +645,11 @@ def render_sidebar():
 
         # Platform stats
         try:
+            import llm_service
             students_df = db.get_all_students()
             careers_df  = db.get_all_careers()
             skills_df   = db.get_all_skills()
+            ai_status   = "Ready" if llm_service.is_configured() else "Setup"
             st.markdown("""
             <div style='font-size:0.72rem;font-weight:600;text-transform:uppercase;
                         letter-spacing:0.1em;color:rgba(255,255,255,0.3);margin-bottom:0.6rem;'>
@@ -621,7 +659,9 @@ def render_sidebar():
             c1, c2 = st.columns(2)
             c1.metric("Students", len(students_df))
             c2.metric("Careers",  len(careers_df))
-            c1.metric("Skills",   len(skills_df))
+            c3, c4 = st.columns(2)
+            c3.metric("Skills",   len(skills_df))
+            c4.metric("AI Mentor", ai_status)
         except Exception:
             pass
 

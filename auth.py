@@ -16,6 +16,7 @@
 #   because each hash uses a unique random salt.
 # =============================================================================
 
+import re
 import bcrypt
 import streamlit as st
 import database as db
@@ -34,6 +35,8 @@ def hash_password(plain_password: str) -> str:
     Work factor 12 means 2^12 iterations — slow enough to resist brute-force.
     """
     password_bytes = plain_password.encode("utf-8")
+    if len(password_bytes) > 72:
+        raise ValueError("Password cannot exceed 72 bytes.")
     salt = bcrypt.gensalt(rounds=12)
     hashed = bcrypt.hashpw(password_bytes, salt)
     return hashed.decode("utf-8")   # Store as string in DB
@@ -47,8 +50,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     bcrypt.checkpw() handles the salt automatically — it's embedded in the hash.
     """
     try:
+        password_bytes = plain_password.encode("utf-8")
+        if len(password_bytes) > 72:
+            return False
         return bcrypt.checkpw(
-            plain_password.encode("utf-8"),
+            password_bytes,
             hashed_password.encode("utf-8")
         )
     except Exception:
@@ -65,23 +71,27 @@ def create_user(username: str, email: str, plain_password: str) -> dict:
     Returns {'success': True, 'user_id': ...} or {'success': False, 'error': '...'}
     """
     # Validate inputs
-    if not username.strip():
+    clean_username = username.strip()
+    clean_email = email.strip().lower()
+    if not clean_username:
         return {"success": False, "error": "Username cannot be empty."}
-    if not email.strip() or "@" not in email:
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean_email):
         return {"success": False, "error": "Please enter a valid email address."}
     if len(plain_password) < 6:
         return {"success": False, "error": "Password must be at least 6 characters."}
+    if len(plain_password.encode("utf-8")) > 72:
+        return {"success": False, "error": "Password cannot exceed 72 characters."}
 
     # Check if email already exists
-    existing = db.get_user_by_email(email.strip().lower())
+    existing = db.get_user_by_email(clean_email)
     if existing:
         return {"success": False, "error": "An account with this email already exists."}
 
     # Hash + store
     password_hash = hash_password(plain_password)
     user_id = db.create_user(
-        username=username.strip(),
-        email=email.strip().lower(),
+        username=clean_username,
+        email=clean_email,
         password_hash=password_hash
     )
     if user_id:
@@ -117,10 +127,20 @@ def login_user(user: dict):
 
 
 def logout():
-    """Clear all auth-related session state and redirect to login."""
-    for key in ["authenticated", "user"]:
-        if key in st.session_state:
-            del st.session_state[key]
+    """Clear all auth and user session state and redirect to login."""
+    for key in [
+        "authenticated",
+        "user",
+        "chat_history",
+        "system_context",
+        "last_error_type",
+        "pending_message",
+        "current_student_id",
+        "roadmap_data",
+        "roadmap_career",
+        "roadmap_student",
+    ]:
+        st.session_state.pop(key, None)
     st.switch_page("pages/0_Login.py")
 
 

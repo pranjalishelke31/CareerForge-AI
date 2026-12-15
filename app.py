@@ -13,10 +13,12 @@
 #   - Navigation feature tiles
 # =============================================================================
 
+import html
 import streamlit as st
 import database as db
 import auth
 import theme
+import llm_service
 from datetime import datetime
 
 # =============================================================================
@@ -31,6 +33,16 @@ st.set_page_config(
         "About": "CareerForge AI — Personalized Career Guidance for Engineering Students"
     }
 )
+
+# =============================================================================
+# DATABASE INITIALIZATION (before auth check so fresh DBs work on first visit)
+# =============================================================================
+@st.cache_resource
+def init_db():
+    db.initialize_database()
+    return True
+
+init_db()
 
 # =============================================================================
 # AUTH GUARD
@@ -177,35 +189,26 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # =============================================================================
-# DATABASE INITIALIZATION
-# =============================================================================
-@st.cache_resource
-def init_db():
-    db.initialize_database()
-    return True
-
-init_db()
-
-# Database initialization handles caching and will keep the connection pools hot.
-
-# =============================================================================
 # HERO SECTION
 # =============================================================================
 now = datetime.now()
 greeting_hour = now.hour
 greeting_word  = "Good morning" if greeting_hour < 12 else ("Good afternoon" if greeting_hour < 17 else "Good evening")
 date_str = now.strftime("%A, %B %d")
+safe_username = html.escape(user["username"]) if user and user.get("username") else "Student"
+ai_ready = llm_service.is_configured()
+badge_text = "System Online — AI Ready" if ai_ready else "System Online — Configure Gemini Key for AI Mentor"
 
 st.markdown(f"""
 <div class="dash-hero">
     <div class="hero-greeting">⚡ {greeting_word}</div>
     <div class="hero-title">
-        Welcome back, <span class="accent">{user['username']}</span>
+        Welcome back, <span class="accent">{safe_username}</span>
     </div>
     <div class="hero-sub">
         {date_str} · Your AI-powered career dashboard is ready.
     </div>
-    <div class="hero-badge"> System Online — AI Ready</div>
+    <div class="hero-badge"> {badge_text}</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -221,7 +224,7 @@ try:
     col1.metric("🎓 Students", len(students_df), help="Total registered students")
     col2.metric("💼 Career Paths", len(careers_df), help="Available career tracks")
     col3.metric("🧠 Skills Tracked", len(skills_df), help="Skills in the master catalog")
-    col4.metric("🤖 AI Mentor", "Active", help="Gemini AI chatbot status")
+    col4.metric("🤖 AI Mentor", "Active" if ai_ready else "Needs Key", help="Gemini AI chatbot status")
 except Exception:
     st.info("Loading platform data...")
 
@@ -247,6 +250,7 @@ with col1:
         <div class="feature-nav-desc">Register your academic background, branch & CGPA</div>
     </div>
     """, unsafe_allow_html=True)
+    st.page_link("pages/1_Register.py", label="Open Register →", use_container_width=True)
 
 with col2:
     st.markdown("""
@@ -256,6 +260,7 @@ with col2:
         <div class="feature-nav-desc">AI matches your skills to engineering career paths</div>
     </div>
     """, unsafe_allow_html=True)
+    st.page_link("pages/3_Careers.py", label="Explore Careers →", use_container_width=True)
 
 with col3:
     st.markdown("""
@@ -265,6 +270,7 @@ with col3:
         <div class="feature-nav-desc">See exactly which skills you need to acquire</div>
     </div>
     """, unsafe_allow_html=True)
+    st.page_link("pages/4_SkillGap.py", label="Analyze Gaps →", use_container_width=True)
 
 with col4:
     st.markdown("""
@@ -274,6 +280,7 @@ with col4:
         <div class="feature-nav-desc">Chat with Gemini AI for personalized guidance</div>
     </div>
     """, unsafe_allow_html=True)
+    st.page_link("pages/6_AIMentor.py", label="Ask AI Mentor →", use_container_width=True)
 
 st.markdown("<br>", unsafe_allow_html=True)
 

@@ -15,6 +15,7 @@
 #   - Quick-prompt buttons for common questions
 # =============================================================================
 
+import html
 import streamlit as st
 import database as db
 import auth
@@ -67,6 +68,7 @@ st.markdown("""
 }
 
 /* ── Quick prompt buttons in profile column ── */
+[data-testid="stColumn"]:first-child .stButton > button,
 [data-testid="column"]:first-child .stButton > button {
     background: rgba(255,255,255,0.04) !important;
     border: 1px solid rgba(255,255,255,0.08) !important;
@@ -81,6 +83,7 @@ st.markdown("""
     transition: all 0.25s ease !important;
     margin-bottom: 2px !important;
 }
+[data-testid="stColumn"]:first-child .stButton > button:hover,
 [data-testid="column"]:first-child .stButton > button:hover {
     background: rgba(124,58,237,0.14) !important;
     border-color: rgba(124,58,237,0.4) !important;
@@ -365,12 +368,12 @@ with col_profile:
         if student:
             st.markdown(f"""
             <div class="profile-box">
-                <div class="profile-name">{student['name']}</div>
+                <div class="profile-name">{html.escape(str(student['name']))}</div>
                 <div class="profile-detail">
-                    🎓 {student['branch']}<br>
+                    🎓 {html.escape(str(student['branch']))}<br>
                     📊 CGPA: {student['cgpa']}<br>
-                    🌍 {student['country']}<br>
-                    🎯 {student['career_goal'] or 'Not set'}
+                    🌍 {html.escape(str(student['country']))}<br>
+                    🎯 {html.escape(str(student['career_goal'] or 'Not set'))}
                 </div>
             </div>
             """, unsafe_allow_html=True)

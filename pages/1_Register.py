@@ -28,6 +28,19 @@ st.set_page_config(
 auth.require_login()
 theme.inject_global_css()
 
+BRANCHES = [
+    "Computer Science & Engineering",
+    "Information Technology",
+    "Electronics & Telecommunication Engineering",
+    "Mechanical Engineering",
+    "Civil Engineering",
+    "Electrical Engineering",
+    "Chemical Engineering",
+    "Aerospace Engineering",
+    "Biomedical / Biotechnology Engineering",
+    "Other Engineering",
+]
+
 # Page-specific CSS
 st.markdown("""
 <style>
@@ -81,18 +94,7 @@ with tab_register:
 
             branch = st.selectbox(
                 "Engineering Branch *",
-                options=[
-                    "Computer Science & Engineering",
-                    "Information Technology",
-                    "Electronics & Telecommunication Engineering",
-                    "Mechanical Engineering",
-                    "Civil Engineering",
-                    "Electrical Engineering",
-                    "Chemical Engineering",
-                    "Aerospace Engineering",
-                    "Biomedical / Biotechnology Engineering",
-                    "Other Engineering"
-                ],
+                options=BRANCHES,
                 help="Select your primary engineering discipline"
             )
 
@@ -213,41 +215,8 @@ with tab_edit:
                         new_name    = st.text_input("Name", value=student["name"])
                         new_branch  = st.selectbox(
                             "Engineering Branch",
-                            options=[
-                                "Computer Science & Engineering",
-                                "Information Technology",
-                                "Electronics & Telecommunication Engineering",
-                                "Mechanical Engineering",
-                                "Civil Engineering",
-                                "Electrical Engineering",
-                                "Chemical Engineering",
-                                "Aerospace Engineering",
-                                "Biomedical / Biotechnology Engineering",
-                                "Other Engineering"
-                            ],
-                            index=[
-                                "Computer Science & Engineering",
-                                "Information Technology",
-                                "Electronics & Telecommunication Engineering",
-                                "Mechanical Engineering",
-                                "Civil Engineering",
-                                "Electrical Engineering",
-                                "Chemical Engineering",
-                                "Aerospace Engineering",
-                                "Biomedical / Biotechnology Engineering",
-                                "Other Engineering"
-                            ].index(student["branch"]) if student["branch"] in [
-                                "Computer Science & Engineering",
-                                "Information Technology",
-                                "Electronics & Telecommunication Engineering",
-                                "Mechanical Engineering",
-                                "Civil Engineering",
-                                "Electrical Engineering",
-                                "Chemical Engineering",
-                                "Aerospace Engineering",
-                                "Biomedical / Biotechnology Engineering",
-                                "Other Engineering"
-                            ] else 0
+                            options=BRANCHES,
+                            index=BRANCHES.index(student["branch"]) if student["branch"] in BRANCHES else 0
                         )
                         new_cgpa    = st.number_input("CGPA", value=float(student["cgpa"]),
                                                       min_value=0.0, max_value=10.0, step=0.1)
@@ -256,16 +225,21 @@ with tab_edit:
 
                         update_btn = st.form_submit_button("💾 Save Changes")
                         if update_btn:
-                            db.update_student(
-                                student_id=selected_id,
-                                name=new_name,
-                                branch=new_branch,
-                                cgpa=new_cgpa,
-                                country=new_country,
-                                career_goal=new_goal
-                            )
-                            st.success("✅ Profile updated successfully!")
-                            st.rerun()
+                            if not new_name.strip():
+                                st.error("❌ Name cannot be empty.")
+                            elif not new_country.strip():
+                                st.error("❌ Country cannot be empty.")
+                            else:
+                                db.update_student(
+                                    student_id=selected_id,
+                                    name=new_name.strip(),
+                                    branch=new_branch,
+                                    cgpa=new_cgpa,
+                                    country=new_country.strip(),
+                                    career_goal=new_goal.strip()
+                                )
+                                st.success("✅ Profile updated successfully!")
+                                st.rerun()
 
                 with col2:
                     st.markdown("<br><br>", unsafe_allow_html=True)
@@ -274,6 +248,8 @@ with tab_edit:
                     confirm = st.checkbox("I confirm I want to delete this student")
                     if st.button("🗑️ Delete Student", disabled=not confirm):
                         db.delete_student(selected_id)
+                        if st.session_state.get("current_student_id") == selected_id:
+                            st.session_state.pop("current_student_id", None)
                         st.success(f"✅ Student ID {selected_id} deleted.")
                         st.rerun()
                     st.markdown('</div>', unsafe_allow_html=True)

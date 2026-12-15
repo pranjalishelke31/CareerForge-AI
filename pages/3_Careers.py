@@ -55,17 +55,6 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # =============================================================================
-# PAGE HEADER
-# =============================================================================
-st.markdown("""
-<div class="page-header">
-    <h1>💼 Career Paths</h1>
-    <p>Explore 10 engineering career paths and the skills required for each.
-       Add your skills in the <strong>Skills</strong> page to unlock personalized recommendations.</p>
-</div>
-""", unsafe_allow_html=True)
-
-# =============================================================================
 # LOAD DATA
 # =============================================================================
 try:
@@ -74,6 +63,17 @@ try:
 except Exception as e:
     st.error(f"Database error: {e}")
     st.stop()
+
+# =============================================================================
+# PAGE HEADER
+# =============================================================================
+st.markdown(f"""
+<div class="page-header">
+    <h1>💼 Career Paths</h1>
+    <p>Explore {len(careers_df)} engineering career paths and the skills required for each.
+       Add your skills in the <strong>Skills</strong> page to unlock personalized recommendations.</p>
+</div>
+""", unsafe_allow_html=True)
 
 # =============================================================================
 # OVERVIEW METRICS
@@ -193,47 +193,52 @@ with tab_browse:
         placeholder="e.g., Python, Data, Cloud..."
     )
 
-    col1, col2 = st.columns(2)
-
-    for idx, row in careers_df.iterrows():
-        career_name  = row["career_name"]
-        description  = row["description"]
+    filtered_careers = []
+    query = search_query.strip().lower()
+    for _, row in careers_df.iterrows():
+        career_name   = row["career_name"]
+        description   = row["description"]
         skills_needed = career_skill_map.get(career_name, [])
-
-        if search_query:
-            query = search_query.lower()
+        if query:
             matches = (
-                query in career_name.lower() or
-                any(query in s.lower() for s in skills_needed)
+                query in career_name.lower()
+                or query in (description or "").lower()
+                or any(query in s.lower() for s in skills_needed)
             )
             if not matches:
                 continue
+        filtered_careers.append((career_name, description, skills_needed))
 
-        target_col = col1 if idx % 2 == 0 else col2
+    if not filtered_careers:
+        st.info(f"No careers found matching '{search_query}'. Try another keyword.")
+    else:
+        col1, col2 = st.columns(2)
+        icons = {
+            "Data Scientist": "📊", "Machine Learning Engineer": "🤖",
+            "Backend Developer": "⚙️", "Full Stack Developer": "🌐",
+            "Data Engineer": "🔧", "DevOps Engineer": "☁️",
+            "Cybersecurity Analyst": "🔒", "Embedded Systems Engineer": "🔌",
+            "AI Research Scientist": "🧬", "Cloud Architect": "🏗️",
+        }
 
-        with target_col:
-            icons = {
-                "Data Scientist": "📊", "Machine Learning Engineer": "🤖",
-                "Backend Developer": "⚙️", "Full Stack Developer": "🌐",
-                "Data Engineer": "🔧", "DevOps Engineer": "☁️",
-                "Cybersecurity Analyst": "🔒", "Embedded Systems Engineer": "🔌",
-                "AI Research Scientist": "🧬", "Cloud Architect": "🏗️",
-            }
-            icon     = icons.get(career_name, "💼")
-            tags_html = " ".join([f'<span class="skill-tag">{s}</span>' for s in skills_needed])
+        for idx, (career_name, description, skills_needed) in enumerate(filtered_careers):
+            target_col = col1 if idx % 2 == 0 else col2
+            with target_col:
+                icon = icons.get(career_name, "💼")
+                tags_html = " ".join([f'<span class="skill-tag">{s}</span>' for s in skills_needed])
 
-            st.markdown(f"""
-            <div class="career-card">
-                <div class="career-title">{icon} {career_name}</div>
-                <div class="career-desc">{description}</div>
-                <div style="margin-bottom:0.5rem;">
-                    <strong style="color:rgba(255,255,255,0.6);font-size:0.82rem;">
-                        Required Skills ({len(skills_needed)}):
-                    </strong>
+                st.markdown(f"""
+                <div class="career-card">
+                    <div class="career-title">{icon} {career_name}</div>
+                    <div class="career-desc">{description}</div>
+                    <div style="margin-bottom:0.5rem;">
+                        <strong style="color:rgba(255,255,255,0.6);font-size:0.82rem;">
+                            Required Skills ({len(skills_needed)}):
+                        </strong>
+                    </div>
+                    <div>{tags_html}</div>
                 </div>
-                <div>{tags_html}</div>
-            </div>
-            """, unsafe_allow_html=True)
+                """, unsafe_allow_html=True)
 
 # --- Tab 2: Skills Heatmap ---
 with tab_chart:
@@ -279,7 +284,7 @@ with tab_chart:
         font=dict(color="rgba(255,255,255,0.7)"),
         xaxis=dict(gridcolor="rgba(255,255,255,0.06)"),
         yaxis=dict(gridcolor="rgba(255,255,255,0.06)"),
-        height=450,
+        height=max(500, len(careers_sorted) * 24),
         margin=dict(l=10, r=10, t=50, b=30),
     )
     st.plotly_chart(fig, use_container_width=True)

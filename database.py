@@ -20,11 +20,22 @@
 # =============================================================================
 
 import os                          # Access environment variables
+import sys                         # Access stdout/stderr encoding
 import mysql.connector             # MySQL driver for Python
 from mysql.connector import pooling  # Connection pool manager
 from dotenv import load_dotenv     # Load .env file into os.environ
 import pandas as pd                # DataFrame — our main data structure
 import streamlit as st             # For @st.cache_data
+
+
+def _safe_print(message: str):
+    """Print status messages without failing on non-UTF-8 Windows consoles."""
+    try:
+        print(message)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        safe_msg = message.encode(encoding, errors="replace").decode(encoding, errors="replace")
+        print(safe_msg)
 
 # ---------------------------------------------------------------------------
 # Step 1: Load environment variables from .env file
@@ -52,15 +63,20 @@ DB_CONFIG = {
 # pool_size=5 means up to 5 simultaneous connections.
 # This is more than enough for a single-user Streamlit app.
 # For production with 100+ users, you'd increase this.
-try:
-    connection_pool = pooling.MySQLConnectionPool(
+def _create_pool():
+    """Initialize and return the MySQL connection pool."""
+    return pooling.MySQLConnectionPool(
         pool_name="careerforge_pool",
         pool_size=5,
         **DB_CONFIG
     )
-    print("✅ Database connection pool created successfully.")
+
+
+try:
+    connection_pool = _create_pool()
+    _safe_print("[OK] Database connection pool created successfully.")
 except mysql.connector.Error as e:
-    print(f"❌ Failed to create connection pool: {e}")
+    _safe_print(f"[WARN] Initial connection pool deferred: {e}")
     connection_pool = None
 
 
@@ -70,14 +86,20 @@ except mysql.connector.Error as e:
 def get_connection():
     """
     Returns a MySQL connection from the pool.
-    Always use this inside a 'with' statement or call .close() when done.
+    Always use this inside a 'try/finally' block and call .close() when done.
 
     WHY POOL?
     Instead of:  connection = mysql.connector.connect(...)  [slow — new TCP connection]
     We do:       connection = get_connection()              [fast — reuse existing]
     """
+    global connection_pool
     if connection_pool is None:
-        raise ConnectionError("Database pool not initialized. Check your .env credentials.")
+        try:
+            connection_pool = _create_pool()
+        except mysql.connector.Error as e:
+            raise ConnectionError(
+                f"Database pool not initialized ({e}). Check your .env credentials and MySQL service."
+            ) from e
     return connection_pool.get_connection()
 
 
@@ -87,17 +109,23 @@ def get_connection():
 
 def create_database_if_not_exists():
     """
-    Creates the 'careerforge_ai' database if it doesn't exist.
+    Creates the target database if it doesn't exist.
     This runs BEFORE the pool (which needs the DB to exist first).
     """
+    db_name = DB_CONFIG["database"]
+    if not db_name.replace("_", "").isalnum():
+        raise ValueError(f"Invalid database name: {db_name!r}")
+
     # Connect WITHOUT specifying a database name
     temp_config = {k: v for k, v in DB_CONFIG.items() if k != "database"}
     conn = mysql.connector.connect(**temp_config)
     cursor = conn.cursor()
-    cursor.execute("CREATE DATABASE IF NOT EXISTS careerforge_ai")
-    cursor.close()
-    conn.close()
-    print("✅ Database 'careerforge_ai' ready.")
+    try:
+        cursor.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}`")
+    finally:
+        cursor.close()
+        conn.close()
+    _safe_print(f"[OK] Database '{db_name}' ready.")
 
 
 def create_tables():
@@ -115,88 +143,88 @@ def create_tables():
     """
     conn = get_connection()
     cursor = conn.cursor()
+    try:
+        # --- Table 1: students ---
+        # Stores the student's academic profile.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS students (
+                student_id   INT AUTO_INCREMENT PRIMARY KEY,
+                name         VARCHAR(100)  NOT NULL,
+                branch       VARCHAR(100)  NOT NULL,
+                cgpa         DECIMAL(3,1)  NOT NULL,
+                country      VARCHAR(100)  NOT NULL,
+                career_goal  VARCHAR(255),
+                created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
-    # --- Table 1: students ---
-    # Stores the student's academic profile.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS students (
-            student_id   INT AUTO_INCREMENT PRIMARY KEY,
-            name         VARCHAR(100)  NOT NULL,
-            branch       VARCHAR(100)  NOT NULL,
-            cgpa         DECIMAL(3,1)  NOT NULL,
-            country      VARCHAR(100)  NOT NULL,
-            career_goal  VARCHAR(255),
-            created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
+        # --- Table 2: skills ---
+        # Master list of all skills in the system.
+        # UNIQUE on skill_name prevents duplicate entries.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS skills (
+                skill_id    INT AUTO_INCREMENT PRIMARY KEY,
+                skill_name  VARCHAR(100) NOT NULL UNIQUE
+            )
+        """)
 
-    # --- Table 2: skills ---
-    # Master list of all skills in the system.
-    # UNIQUE on skill_name prevents duplicate entries.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS skills (
-            skill_id    INT AUTO_INCREMENT PRIMARY KEY,
-            skill_name  VARCHAR(100) NOT NULL UNIQUE
-        )
-    """)
+        # --- Table 3: student_skills (Junction) ---
+        # Links students to their skills.
+        # Composite PRIMARY KEY (student_id, skill_id) prevents a student
+        # from adding the same skill twice.
+        # ON DELETE CASCADE: if a student is deleted, their skill mappings are too.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS student_skills (
+                student_id  INT NOT NULL,
+                skill_id    INT NOT NULL,
+                PRIMARY KEY (student_id, skill_id),
+                FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
+                FOREIGN KEY (skill_id)   REFERENCES skills(skill_id)     ON DELETE CASCADE
+            )
+        """)
 
-    # --- Table 3: student_skills (Junction) ---
-    # Links students to their skills.
-    # Composite PRIMARY KEY (student_id, skill_id) prevents a student
-    # from adding the same skill twice.
-    # ON DELETE CASCADE: if a student is deleted, their skill mappings are too.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS student_skills (
-            student_id  INT NOT NULL,
-            skill_id    INT NOT NULL,
-            PRIMARY KEY (student_id, skill_id),
-            FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
-            FOREIGN KEY (skill_id)   REFERENCES skills(skill_id)     ON DELETE CASCADE
-        )
-    """)
+        # --- Table 4: careers ---
+        # Master list of all career paths in the system.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS careers (
+                career_id    INT AUTO_INCREMENT PRIMARY KEY,
+                career_name  VARCHAR(100) NOT NULL UNIQUE,
+                description  TEXT
+            )
+        """)
 
-    # --- Table 4: careers ---
-    # Master list of all career paths in the system.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS careers (
-            career_id    INT AUTO_INCREMENT PRIMARY KEY,
-            career_name  VARCHAR(100) NOT NULL UNIQUE,
-            description  TEXT
-        )
-    """)
+        # --- Table 5: career_skills (Junction) ---
+        # Defines which skills each career requires.
+        # This is the core data the recommendation engine reads.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS career_skills (
+                career_id   INT NOT NULL,
+                skill_id    INT NOT NULL,
+                PRIMARY KEY (career_id, skill_id),
+                FOREIGN KEY (career_id) REFERENCES careers(career_id)  ON DELETE CASCADE,
+                FOREIGN KEY (skill_id)  REFERENCES skills(skill_id)    ON DELETE CASCADE
+            )
+        """)
 
-    # --- Table 5: career_skills (Junction) ---
-    # Defines which skills each career requires.
-    # This is the core data the recommendation engine reads.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS career_skills (
-            career_id   INT NOT NULL,
-            skill_id    INT NOT NULL,
-            PRIMARY KEY (career_id, skill_id),
-            FOREIGN KEY (career_id) REFERENCES careers(career_id)  ON DELETE CASCADE,
-            FOREIGN KEY (skill_id)  REFERENCES skills(skill_id)    ON DELETE CASCADE
-        )
-    """)
-
-    # --- Table 6: users (Phase 5 — Authentication) ---
-    # Stores registered user accounts with bcrypt-hashed passwords.
-    # This is SEPARATE from the students table:
-    #   - 'users'    = login credentials (who you are)
-    #   - 'students' = academic profile  (your career data)
-    # One user account can be linked to one or more student profiles in future.
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id       INT AUTO_INCREMENT PRIMARY KEY,
-            username      VARCHAR(100)  NOT NULL,
-            email         VARCHAR(150)  NOT NULL UNIQUE,
-            password_hash VARCHAR(255)  NOT NULL,
-            created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    cursor.close()
-    conn.close()
-    print("✅ All tables created successfully (including users table).")
+        # --- Table 6: users (Phase 5 — Authentication) ---
+        # Stores registered user accounts with bcrypt-hashed passwords.
+        # This is SEPARATE from the students table:
+        #   - 'users'    = login credentials (who you are)
+        #   - 'students' = academic profile  (your career data)
+        # One user account can be linked to one or more student profiles in future.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                user_id       INT AUTO_INCREMENT PRIMARY KEY,
+                username      VARCHAR(100)  NOT NULL,
+                email         VARCHAR(150)  NOT NULL UNIQUE,
+                password_hash VARCHAR(255)  NOT NULL,
+                created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+    finally:
+        cursor.close()
+        conn.close()
+    _safe_print("[OK] All tables created successfully (including users table).")
 
 
 # =============================================================================
@@ -213,7 +241,16 @@ def seed_data():
     """
     conn = get_connection()
     cursor = conn.cursor()
+    try:
+        _run_seed(cursor)
+    finally:
+        cursor.close()
+        conn.close()
+    _safe_print("[OK] Seed data inserted successfully (all branches covered).")
 
+
+def _run_seed(cursor):
+    """Populate master skills, careers, and career_skills mappings idempotently."""
     # =========================================================================
     # SKILLS MASTER LIST — 150+ skills across all engineering branches
     # =========================================================================
@@ -221,6 +258,7 @@ def seed_data():
         # ── CS / IT ──────────────────────────────────────────────────────────
         # Programming Languages
         "Python", "Java", "C++", "JavaScript", "R", "Scala", "Go",
+        "Data Structures",
         # Data & ML
         "Machine Learning", "Deep Learning", "Data Analysis", "Statistics",
         "Natural Language Processing", "Computer Vision", "TensorFlow",
@@ -239,7 +277,7 @@ def seed_data():
         "VLSI Design", "Verilog", "VHDL", "FPGA Programming", "Digital Electronics",
         # Embedded Systems
         "Embedded C", "Arduino", "Microcontrollers", "ARM Architecture", "RTOS",
-        "Raspberry Pi", "ESP32", "IoT Development",
+        "Raspberry Pi", "ESP32", "IoT Development", "MQTT",
         # PCB & Hardware
         "PCB Design", "Altium Designer", "KiCad", "Soldering & Prototyping",
         # Signal Processing & Communication
@@ -263,7 +301,7 @@ def seed_data():
         "Thermodynamics", "Fluid Mechanics", "Heat Transfer",
         "Machine Design", "Kinematics & Dynamics",
         # Industrial & Automation
-        "Industrial Automation", "PLC Programming", "Robotics",
+        "Industrial Automation", "PLC Programming", "Robotics", "ROS",
         "Hydraulics & Pneumatics", "Lean Manufacturing",
 
         # ── CIVIL ENGINEERING ─────────────────────────────────────────────────
@@ -306,7 +344,7 @@ def seed_data():
         # ── CROSS-BRANCH / GENERAL ────────────────────────────────────────────
         "Microsoft Excel (Advanced)", "Technical Report Writing",
         "Project Management", "Research Methodology", "Literature Survey",
-        "Python for Engineers", "Data Analysis with Excel",
+        "Python for Engineers", "Data Analysis with Excel", "Systems Engineering",
         "Communication", "Problem Solving", "Team Collaboration",
         "Leadership", "Time Management", "Technical Presentation",
     ]
@@ -680,10 +718,6 @@ def seed_data():
                 (career_id, skill_id)
             )
 
-    cursor.close()
-    conn.close()
-    print("✅ Seed data inserted successfully (all branches covered).")
-
 
 # =============================================================================
 # CRUD FUNCTIONS — Students
@@ -703,16 +737,20 @@ def create_student(name: str, branch: str, cgpa: float,
     """
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO students (name, branch, cgpa, country, career_goal)
-        VALUES (%s, %s, %s, %s, %s)
-        """,
-        (name, branch, cgpa, country, career_goal)
-    )
-    new_id = cursor.lastrowid  # The AUTO_INCREMENT ID just created
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute(
+            """
+            INSERT INTO students (name, branch, cgpa, country, career_goal)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (name, branch, cgpa, country, career_goal)
+        )
+        new_id = cursor.lastrowid  # The AUTO_INCREMENT ID just created
+    finally:
+        cursor.close()
+        conn.close()
+
+    get_all_students.clear()
     return new_id
 
 
@@ -722,10 +760,16 @@ def get_all_students() -> pd.DataFrame:
     Returns all students as a Pandas DataFrame.
     Cached for 30 seconds to avoid repeated DB round-trips on every rerun.
     """
+    columns = ["student_id", "name", "branch", "cgpa", "country", "career_goal", "created_at"]
     conn = get_connection()
-    df = pd.read_sql("SELECT * FROM students ORDER BY student_id DESC", conn)
-    conn.close()
-    return df
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT * FROM students ORDER BY student_id DESC")
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=columns)
 
 
 @st.cache_data(ttl=30)
@@ -736,13 +780,15 @@ def get_student_by_id(student_id: int) -> dict | None:
     """
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
-    cursor.execute(
-        "SELECT * FROM students WHERE student_id = %s", (student_id,)
-    )
-    student = cursor.fetchone()
-    cursor.close()
-    conn.close()
-    return student
+    try:
+        cursor.execute(
+            "SELECT * FROM students WHERE student_id = %s", (student_id,)
+        )
+        student = cursor.fetchone()
+        return student
+    finally:
+        cursor.close()
+        conn.close()
 
 
 def update_student(student_id: int, name: str, branch: str, cgpa: float,
@@ -750,16 +796,21 @@ def update_student(student_id: int, name: str, branch: str, cgpa: float,
     """Updates an existing student's profile."""
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        UPDATE students
-        SET name=%s, branch=%s, cgpa=%s, country=%s, career_goal=%s
-        WHERE student_id=%s
-        """,
-        (name, branch, cgpa, country, career_goal, student_id)
-    )
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute(
+            """
+            UPDATE students
+            SET name=%s, branch=%s, cgpa=%s, country=%s, career_goal=%s
+            WHERE student_id=%s
+            """,
+            (name, branch, cgpa, country, career_goal, student_id)
+        )
+    finally:
+        cursor.close()
+        conn.close()
+
+    get_all_students.clear()
+    get_student_by_id.clear()
 
 
 def delete_student(student_id: int):
@@ -769,9 +820,15 @@ def delete_student(student_id: int):
     """
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM students WHERE student_id = %s", (student_id,))
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute("DELETE FROM students WHERE student_id = %s", (student_id,))
+    finally:
+        cursor.close()
+        conn.close()
+
+    get_all_students.clear()
+    get_student_by_id.clear()
+    get_student_skills.clear()
 
 
 # =============================================================================
@@ -781,10 +838,16 @@ def delete_student(student_id: int):
 @st.cache_data(ttl=300)
 def get_all_skills() -> pd.DataFrame:
     """Returns all skills from the master skills table. Cached for 5 minutes."""
+    columns = ["skill_id", "skill_name"]
     conn = get_connection()
-    df = pd.read_sql("SELECT * FROM skills ORDER BY skill_name", conn)
-    conn.close()
-    return df
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT * FROM skills ORDER BY skill_name")
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=columns)
 
 
 @st.cache_data(ttl=30)
@@ -794,20 +857,22 @@ def get_student_skills(student_id: int) -> list[str]:
     """
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT s.skill_name
-        FROM student_skills ss
-        JOIN skills s ON ss.skill_id = s.skill_id
-        WHERE ss.student_id = %s
-        ORDER BY s.skill_name
-        """,
-        (student_id,)
-    )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-    return [row[0] for row in rows]  # Extract skill_name from each tuple
+    try:
+        cursor.execute(
+            """
+            SELECT s.skill_name
+            FROM student_skills ss
+            JOIN skills s ON ss.skill_id = s.skill_id
+            WHERE ss.student_id = %s
+            ORDER BY s.skill_name
+            """,
+            (student_id,)
+        )
+        rows = cursor.fetchall()
+        return [row[0] for row in rows]  # Extract skill_name from each tuple
+    finally:
+        cursor.close()
+        conn.close()
 
 
 def add_student_skill(student_id: int, skill_name: str) -> bool:
@@ -821,30 +886,33 @@ def add_student_skill(student_id: int, skill_name: str) -> bool:
     """
     conn = get_connection()
     cursor = conn.cursor()
-
-    # Step 1: Insert the skill into skills table if it doesn't exist.
-    cursor.execute(
-        "INSERT IGNORE INTO skills (skill_name) VALUES (%s)", (skill_name,)
-    )
-
-    # Step 2: Get the skill_id (whether we just created it or it already existed).
-    cursor.execute(
-        "SELECT skill_id FROM skills WHERE skill_name = %s", (skill_name,)
-    )
-    skill_id = cursor.fetchone()[0]
-
-    # Step 3: Try to link the student to this skill.
     try:
+        # Step 1: Insert the skill into skills table if it doesn't exist.
         cursor.execute(
-            "INSERT INTO student_skills (student_id, skill_id) VALUES (%s, %s)",
-            (student_id, skill_id)
+            "INSERT IGNORE INTO skills (skill_name) VALUES (%s)", (skill_name,)
         )
-        added = True
-    except mysql.connector.IntegrityError:
-        added = False
 
-    cursor.close()
-    conn.close()
+        # Step 2: Get the skill_id (whether we just created it or it already existed).
+        cursor.execute(
+            "SELECT skill_id FROM skills WHERE skill_name = %s", (skill_name,)
+        )
+        row = cursor.fetchone()
+        if not row:
+            return False
+        skill_id = row[0]
+
+        # Step 3: Try to link the student to this skill.
+        try:
+            cursor.execute(
+                "INSERT INTO student_skills (student_id, skill_id) VALUES (%s, %s)",
+                (student_id, skill_id)
+            )
+            added = True
+        except mysql.connector.IntegrityError:
+            added = False
+    finally:
+        cursor.close()
+        conn.close()
 
     # Clear caches so next read reflects the new skill
     if added:
@@ -857,16 +925,18 @@ def remove_student_skill(student_id: int, skill_name: str):
     """Removes a specific skill from a student's profile."""
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        DELETE ss FROM student_skills ss
-        JOIN skills s ON ss.skill_id = s.skill_id
-        WHERE ss.student_id = %s AND s.skill_name = %s
-        """,
-        (student_id, skill_name)
-    )
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute(
+            """
+            DELETE ss FROM student_skills ss
+            JOIN skills s ON ss.skill_id = s.skill_id
+            WHERE ss.student_id = %s AND s.skill_name = %s
+            """,
+            (student_id, skill_name)
+        )
+    finally:
+        cursor.close()
+        conn.close()
     # Clear student skills cache so next read is fresh
     get_student_skills.clear()
 
@@ -878,30 +948,38 @@ def remove_student_skill(student_id: int, skill_name: str):
 @st.cache_data(ttl=300)
 def get_all_careers() -> pd.DataFrame:
     """Returns all careers from the database. Cached for 5 minutes."""
+    columns = ["career_id", "career_name", "description"]
     conn = get_connection()
-    df = pd.read_sql("SELECT * FROM careers ORDER BY career_name", conn)
-    conn.close()
-    return df
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT * FROM careers ORDER BY career_name")
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=columns)
 
 
 def get_career_skills(career_id: int) -> list[str]:
     """Returns the list of skill names required for a specific career."""
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT s.skill_name
-        FROM career_skills cs
-        JOIN skills s ON cs.skill_id = s.skill_id
-        WHERE cs.career_id = %s
-        ORDER BY s.skill_name
-        """,
-        (career_id,)
-    )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-    return [row[0] for row in rows]
+    try:
+        cursor.execute(
+            """
+            SELECT s.skill_name
+            FROM career_skills cs
+            JOIN skills s ON cs.skill_id = s.skill_id
+            WHERE cs.career_id = %s
+            ORDER BY s.skill_name
+            """,
+            (career_id,)
+        )
+        rows = cursor.fetchall()
+        return [row[0] for row in rows]
+    finally:
+        cursor.close()
+        conn.close()
 
 
 @st.cache_data(ttl=300)
@@ -912,18 +990,20 @@ def get_all_career_skill_map() -> dict[str, list[str]]:
     """
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
-        SELECT c.career_name, s.skill_name
-        FROM career_skills cs
-        JOIN careers c  ON cs.career_id = c.career_id
-        JOIN skills  s  ON cs.skill_id  = s.skill_id
-        ORDER BY c.career_name, s.skill_name
-        """
-    )
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute(
+            """
+            SELECT c.career_name, s.skill_name
+            FROM career_skills cs
+            JOIN careers c  ON cs.career_id = c.career_id
+            JOIN skills  s  ON cs.skill_id  = s.skill_id
+            ORDER BY c.career_name, s.skill_name
+            """
+        )
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
 
     # Build the dictionary from the flat list of (career, skill) pairs
     career_map: dict[str, list[str]] = {}
@@ -993,30 +1073,65 @@ def get_user_by_email(email: str) -> dict | None:
 def initialize_database():
     """
     Master setup function. Call this once at application startup.
-    Skips seed_data() if data already exists to avoid slow startup on every rerun.
+    Skips full seed_data() if data already exists, while ensuring newly added
+    core skills are present idempotently.
     """
-    print("🚀 Initializing CareerForge AI database...")
+    _safe_print("[INFO] Initializing CareerForge AI database...")
     create_database_if_not_exists()
     create_tables()
 
-    # Only seed if the careers table is empty — avoids running hundreds of
-    # INSERT IGNORE queries on every cold start after the first run.
+    # Only run full seed if the careers table is empty — avoids running
+    # hundreds of INSERT IGNORE queries on every cold start after the first run.
     try:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM careers")
-        count = cursor.fetchone()[0]
-        cursor.close()
-        conn.close()
+        try:
+            cursor.execute("SELECT COUNT(*) FROM careers")
+            count = cursor.fetchone()[0]
+        finally:
+            cursor.close()
+            conn.close()
         if count == 0:
             seed_data()
-            print("🌱 Database seeded with initial data.")
+            _safe_print("[OK] Database seeded with initial data.")
         else:
-            print("✅ Database already seeded — skipping seed step.")
+            _ensure_missing_core_skills()
+            _safe_print("[OK] Database already seeded -- skipping full seed step.")
     except Exception:
         seed_data()  # Fallback: seed anyway if check fails
 
-    print("🎉 Database initialization complete!")
+    _safe_print("[OK] Database initialization complete!")
+
+
+def _ensure_missing_core_skills():
+    """Ensure skills referenced in career mappings / recommendations exist."""
+    extra_skills = ["MQTT", "ROS", "Systems Engineering", "Data Structures"]
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.executemany(
+            "INSERT IGNORE INTO skills (skill_name) VALUES (%s)",
+            [(s,) for s in extra_skills]
+        )
+        # Ensure IoT Developer, Robotics Engineer, and Systems Engineer links exist
+        links = [
+            ("IoT Developer", "MQTT"),
+            ("Robotics Engineer", "ROS"),
+            ("Systems Engineer", "Systems Engineering"),
+        ]
+        for career_name, skill_name in links:
+            cursor.execute(
+                """
+                INSERT IGNORE INTO career_skills (career_id, skill_id)
+                SELECT c.career_id, s.skill_id
+                FROM careers c, skills s
+                WHERE c.career_name = %s AND s.skill_name = %s
+                """,
+                (career_name, skill_name)
+            )
+    finally:
+        cursor.close()
+        conn.close()
 
 
 # ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 # =============================================================================
 
 import streamlit as st
+import database as db
 import auth
 import theme
 
@@ -17,6 +18,15 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+
+@st.cache_resource
+def _ensure_db():
+    db.initialize_database()
+    return True
+
+
+_ensure_db()
 
 # If already logged in, skip to home
 if auth.is_authenticated():
@@ -230,9 +240,13 @@ with right:
         else:
             result = auth.create_user(username, email, password)
             if result["success"]:
-                st.success("✅ Account created! Signing you in...")
-                st.balloons()
-                st.switch_page("pages/0_Login.py")
+                new_user = db.get_user_by_email(email.strip().lower())
+                if new_user:
+                    auth.login_user(new_user)
+                    st.switch_page("app.py")
+                else:
+                    st.success("✅ Account created! Please sign in.")
+                    st.switch_page("pages/0_Login.py")
             else:
                 st.error(f"❌ {result['error']}")
 
@@ -249,7 +263,6 @@ with right:
 
     st.markdown("""
     <div class="auth-footer">
-        By signing up, you agree to our
-        <a href="#">Terms &amp; Privacy Policy</a>
+        Protected with bcrypt password hashing · CareerForge AI
     </div>
     """, unsafe_allow_html=True)

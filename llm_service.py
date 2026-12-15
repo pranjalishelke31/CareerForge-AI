@@ -23,7 +23,10 @@
 
 import os
 import logging
+import warnings
 from dotenv import load_dotenv
+
+warnings.filterwarnings("ignore", category=FutureWarning, module=r"google\.generativeai")
 
 load_dotenv()
 
@@ -293,12 +296,18 @@ def ask_mentor(
     try:
         gemini_history: list[dict] = []
         for msg in history:
-            role = "user" if msg["role"] == "user" else "model"
-            gemini_history.append({"role": role, "parts": [msg["content"]]})
+            content = (msg.get("content") or "").strip()
+            if not content:
+                continue
+            role = "user" if msg.get("role") == "user" else "model"
+            gemini_history.append({"role": role, "parts": [content]})
 
         chat_session = model.start_chat(history=gemini_history)
         response = chat_session.send_message(prompt, stream=False)
-        return True, response.text, ""
+        text = getattr(response, "text", "") or ""
+        if not text:
+            return False, "", "unknown"
+        return True, text, ""
 
     except Exception as e:
         logger.error("Gemini ask_mentor failed: %s", e)
@@ -325,16 +334,30 @@ def ask_mentor_stream(
     try:
         gemini_history = []
         for msg in history:
-            role = "user" if msg["role"] == "user" else "model"
-            gemini_history.append({"role": role, "parts": [msg["content"]]})
+            content = (msg.get("content") or "").strip()
+            if not content:
+                continue
+            role = "user" if msg.get("role") == "user" else "model"
+            gemini_history.append({"role": role, "parts": [content]})
 
         chat_session = model.start_chat(history=gemini_history)
         response_stream = chat_session.send_message(prompt, stream=True)
 
+        yielded_any = False
         for chunk in response_stream:
-            if chunk.text:
-                yield chunk.text
+            try:
+                chunk_text = chunk.text
+            except ValueError:
+                chunk_text = ""
+            if chunk_text:
+                yielded_any = True
+                yield chunk_text
 
+        if not yielded_any:
+            raise LLMError("unknown")
+
+    except LLMError:
+        raise
     except Exception as e:
         logger.error("Gemini stream failed: %s", e)
         raise LLMError(_classify_error(e)) from e

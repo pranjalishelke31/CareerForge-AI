@@ -117,9 +117,10 @@ def get_career_recommendations(student_id: int) -> pd.DataFrame:
         # Compute Jaccard similarity
         score = jaccard_similarity(student_skills, required_skills)
 
-        # Also compute absolute matches (for explanation)
-        matched  = student_skills & required_skills     # Skills student has AND career needs
-        missing  = required_skills - student_skills     # Skills career needs but student lacks
+        # Case-insensitive comparison while preserving canonical skill names
+        student_lower = {s.lower() for s in student_skills}
+        matched  = {s for s in required_skills if s.lower() in student_lower}
+        missing  = {s for s in required_skills if s.lower() not in student_lower}
 
         results.append({
             "career_name":     career_name,
@@ -160,9 +161,11 @@ def get_skill_gap(student_id: int, career_name: str) -> dict:
     career_skill_map = db.get_all_career_skill_map()
     required_skills  = set(career_skill_map.get(career_name, []))
 
-    matched  = student_skills & required_skills
-    missing  = required_skills - student_skills
-    extra    = student_skills - required_skills  # Skills student has that aren't required
+    student_lower  = {s.lower() for s in student_skills}
+    required_lower = {s.lower() for s in required_skills}
+    matched  = {s for s in required_skills if s.lower() in student_lower}
+    missing  = {s for s in required_skills if s.lower() not in student_lower}
+    extra    = {s for s in student_skills if s.lower() not in required_lower}
 
     # Priority scoring: skills that appear in MORE careers are more valuable
     # Reuse career_skill_map — no second DB call needed
@@ -230,7 +233,7 @@ def get_ml_recommendations(student_id: int) -> pd.DataFrame:
     career_skill_map = db.get_all_career_skill_map()
     careers_df = db.get_all_careers()
 
-    if not student_skills:
+    if not student_skills or not career_skill_map:
         return pd.DataFrame()
 
     # Build corpus: one "document" per career + one for the student
@@ -246,7 +249,8 @@ def get_ml_recommendations(student_id: int) -> pd.DataFrame:
     # - TF: how often a skill appears in this career's skill list
     # - IDF: log(total_careers / careers_that_need_this_skill)
     #   → Rare skills get higher IDF weight
-    vectorizer = TfidfVectorizer()
+    # Custom token_pattern keeps 1-char / symbol skills like "R", "C++", "CI/CD" intact.
+    vectorizer = TfidfVectorizer(lowercase=True, token_pattern=r"(?u)\S+")
     tfidf_matrix = vectorizer.fit_transform(all_docs)
     # tfidf_matrix shape: (1 + num_careers, num_unique_skills)
 
@@ -259,11 +263,11 @@ def get_ml_recommendations(student_id: int) -> pd.DataFrame:
 
     # Build results DataFrame
     results = []
+    student_lower = {s.lower() for s in student_skills}
     for idx, career_name in enumerate(career_names):
         required_skills = set(career_skill_map[career_name])
-        student_set     = set(student_skills)
-        matched  = student_set & required_skills
-        missing  = required_skills - student_set
+        matched  = {s for s in required_skills if s.lower() in student_lower}
+        missing  = {s for s in required_skills if s.lower() not in student_lower}
 
         career_row = careers_df[careers_df["career_name"] == career_name]
         desc = career_row["description"].values[0] if not career_row.empty else ""
@@ -330,6 +334,13 @@ def generate_roadmap(student_id: int, target_career: str) -> list[dict]:
         "Cryptography": 5,     "Embedded C": 6,       "Arduino": 4,
         "RTOS": 6,             "VHDL": 6,             "PCB Design": 6,
         "Data Visualization": 2,
+        "MATLAB": 4,           "Simulink": 4,         "SolidWorks": 5,
+        "AutoCAD": 4,          "CATIA": 6,            "ANSYS": 6,
+        "Finite Element Analysis (FEA)": 6, "Computational Fluid Dynamics (CFD)": 6,
+        "STAAD.Pro": 5,        "ETABS": 5,            "AutoCAD Civil 3D": 5,
+        "Revit (BIM)": 5,      "Verilog": 6,          "VLSI Design": 8,
+        "Signal Processing": 6,"Control Systems": 5,  "Power Systems Analysis": 6,
+        "PLC Programming": 5,  "Process Simulation (Aspen)": 6,
     }
 
     # Skill → free learning resources
@@ -352,6 +363,19 @@ def generate_roadmap(student_id: int, target_career: str) -> list[dict]:
         "Networking":          ["Professor Messer's CompTIA Network+", "Cisco NetAcad"],
         "Data Visualization":  ["Matplotlib Tutorials", "Plotly Docs", "Seaborn Gallery"],
         "Statistics":          ["Khan Academy Statistics", "StatQuest (YouTube)"],
+        "MATLAB":              ["MathWorks MATLAB Onramp (free)", "NPTEL MATLAB Courses"],
+        "Simulink":            ["MathWorks Simulink Onramp (free)", "NPTEL Control Systems"],
+        "SolidWorks":          ["MySolidWorks Free Lessons", "GrabCAD Tutorials"],
+        "AutoCAD":             ["Autodesk Design Academy", "NPTEL Engineering Drawing"],
+        "ANSYS":               ["Ansys Innovation Courses (free)", "SimScale CFD/FEA Tutorials"],
+        "Finite Element Analysis (FEA)": ["Ansys Innovation Courses", "NPTEL Finite Element Method"],
+        "STAAD.Pro":           ["Bentley LearnServer", "NPTEL Structural Analysis"],
+        "Embedded C":          ["NPTEL Embedded Systems", "FastBit Embedded Brain Academy"],
+        "VLSI Design":         ["NPTEL VLSI Design", "EDA Playground (free simulator)"],
+        "Verilog":             ["HDLBits Practice Platform", "NPTEL Digital Design"],
+        "Power Systems Analysis": ["NPTEL Power System Analysis", "MIT OpenCourseWare Power"],
+        "Control Systems":     ["Brian Douglas Control Systems (YouTube)", "NPTEL Control Engineering"],
+        "Process Simulation (Aspen)": ["NPTEL Chemical Process Design", "AIChE Academy"],
     }
 
     # Skill → prerequisite skills (simplified)
@@ -370,28 +394,36 @@ def generate_roadmap(student_id: int, target_career: str) -> list[dict]:
         "CI/CD":               ["Git", "Docker"],
         "Ethical Hacking":     ["Networking", "Linux", "Python"],
         "AWS":                 ["Linux", "Networking"],
+        "Finite Element Analysis (FEA)": ["Structural Analysis"],
+        "ANSYS":               ["SolidWorks"],
+        "Simulink":            ["MATLAB"],
+        "VLSI Design":         ["Digital Electronics", "Verilog"],
+        "RTOS":                ["Embedded C", "Microcontrollers"],
     }
 
-    # Sort missing skills into phases using topological ordering
-    # Phase 1: Foundation (no prerequisites in missing list)
-    # Phase 2: Core (prerequisites are in Phase 1 or already known)
-    # Phase 3: Advanced (all others)
-
-    student_skills = set(db.get_student_skills(student_id))
+    # Sort missing skills into phases using order-independent topological passes:
+    # Phase 1: Foundation (no prerequisites missing)
+    # Phase 2: Core (all missing prerequisites are in Phase 1)
+    # Phase 3: Advanced (all remaining skills)
     missing_set = set(missing)
 
-    phase1, phase2, phase3 = [], [], []
+    phase1 = [
+        skill for skill in missing
+        if not (set(prerequisites.get(skill, [])) & missing_set)
+    ]
+    phase1_set = set(phase1)
 
-    for skill in missing:
-        skill_prereqs = set(prerequisites.get(skill, []))
-        unmet_prereqs = skill_prereqs & missing_set  # Prereqs that are ALSO missing
+    phase2 = [
+        skill for skill in missing
+        if skill not in phase1_set
+        and (set(prerequisites.get(skill, [])) & missing_set).issubset(phase1_set)
+    ]
+    phase2_set = set(phase2)
 
-        if not unmet_prereqs:
-            phase1.append(skill)  # No missing prerequisites → foundation skill
-        elif unmet_prereqs.issubset(set(phase1)):
-            phase2.append(skill)  # All prereqs are in phase 1 → core skill
-        else:
-            phase3.append(skill)  # Advanced
+    phase3 = [
+        skill for skill in missing
+        if skill not in phase1_set and skill not in phase2_set
+    ]
 
     roadmap = []
 

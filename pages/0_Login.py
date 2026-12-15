@@ -8,7 +8,6 @@
 # =============================================================================
 
 import streamlit as st
-import streamlit.components.v1 as components
 import database as db
 import auth
 import theme
@@ -19,6 +18,15 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+
+@st.cache_resource
+def _ensure_db():
+    db.initialize_database()
+    return True
+
+
+_ensure_db()
 
 # If already logged in, skip to home
 if auth.is_authenticated():
@@ -208,59 +216,16 @@ div[data-testid="stForm"] {
 """, unsafe_allow_html=True)
 
 # =============================================================================
-# PARTICLE ANIMATION (lightweight canvas JS)
+# AMBIENT GLOW BACKGROUND (pure CSS — works seamlessly in Streamlit)
 # =============================================================================
-components.html("""
-<canvas id="particle-canvas" style="position:fixed;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:0;"></canvas>
-<script>
-(function() {
-    const canvas = document.getElementById('particle-canvas');
-    const ctx = canvas.getContext('2d');
-    let W = window.innerWidth, H = window.innerHeight;
-    canvas.width = W; canvas.height = H;
-    window.addEventListener('resize', () => {
-        W = window.innerWidth; H = window.innerHeight;
-        canvas.width = W; canvas.height = H;
-    });
-    const NUM = 60;
-    const particles = Array.from({length: NUM}, () => ({
-        x: Math.random() * W, y: Math.random() * H,
-        r: Math.random() * 1.8 + 0.4,
-        dx: (Math.random() - 0.5) * 0.35,
-        dy: (Math.random() - 0.5) * 0.35,
-        a: Math.random() * 0.6 + 0.1,
-    }));
-    function draw() {
-        ctx.clearRect(0, 0, W, H);
-        particles.forEach(p => {
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(167,139,250,${p.a})`;
-            ctx.fill();
-            p.x += p.dx; p.y += p.dy;
-            if (p.x < 0 || p.x > W) p.dx *= -1;
-            if (p.y < 0 || p.y > H) p.dy *= -1;
-        });
-        // Draw connecting lines
-        for (let i = 0; i < particles.length; i++) {
-            for (let j = i + 1; j < particles.length; j++) {
-                const d = Math.hypot(particles[i].x - particles[j].x, particles[i].y - particles[j].y);
-                if (d < 120) {
-                    ctx.beginPath();
-                    ctx.strokeStyle = `rgba(124,58,237,${0.12 * (1 - d/120)})`;
-                    ctx.lineWidth = 0.5;
-                    ctx.moveTo(particles[i].x, particles[i].y);
-                    ctx.lineTo(particles[j].x, particles[j].y);
-                    ctx.stroke();
-                }
-            }
-        }
-        requestAnimationFrame(draw);
-    }
-    draw();
-})();
-</script>
-""", height=0)
+st.markdown("""
+<div style="position:fixed;top:-120px;left:-120px;width:420px;height:420px;
+            background:radial-gradient(circle,rgba(124,58,237,0.16) 0%,transparent 70%);
+            pointer-events:none;z-index:0;"></div>
+<div style="position:fixed;bottom:-120px;right:-100px;width:380px;height:380px;
+            background:radial-gradient(circle,rgba(79,70,229,0.14) 0%,transparent 70%);
+            pointer-events:none;z-index:0;"></div>
+""", unsafe_allow_html=True)
 
 # =============================================================================
 # LAYOUT
@@ -335,7 +300,6 @@ with right:
 
     st.markdown("""
     <div class="auth-footer">
-        By continuing, you agree to our
-        <a href="#">Terms &amp; Privacy Policy</a>
+        Protected with bcrypt password hashing · CareerForge AI
     </div>
     """, unsafe_allow_html=True)
